@@ -16,31 +16,30 @@ export function GradCamViewer({ analysis, opacity }: GradCamViewerProps) {
   const heatmapSrc = `data:image/png;base64,${analysis.images.heatmap_base64}`;
 
   return (
-    <div className="rounded-2xl border border-slate-800 bg-[#111827] p-5 shadow-lg">
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Eye className="h-4 w-4 text-emerald-400" />
-          <h3 className="text-sm font-semibold text-slate-100">
-            2D Explainability — Original X-Ray &amp; Grad-CAM Overlay
+          <Eye className="h-4 w-4 text-emerald-500" />
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Grad-CAM Explainability
           </h3>
         </div>
 
         <div className="flex items-center gap-3">
-          {/* Green -> Red Impact Legend */}
-          <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/80 px-3 py-1 text-[11px] text-slate-300">
-            <span>Low Impact</span>
-            <div className="h-2.5 w-24 rounded-full bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500" />
-            <span>High Impact</span>
+          <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400">
+            <span>Low</span>
+            <div className="h-2 w-20 rounded-full bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500" />
+            <span>High</span>
           </div>
 
           {analysis.dicom_metadata && (
             <button
               type="button"
               onClick={() => setShowDicomDrawer((prev) => !prev)}
-              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
             >
-              <FileText className="h-3.5 w-3.5" />
-              DICOM Info
+              <FileText className="h-3.5 w-3.5 text-sky-500" />
+              DICOM
               {showDicomDrawer ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (
@@ -52,12 +51,12 @@ export function GradCamViewer({ analysis, opacity }: GradCamViewerProps) {
       </div>
 
       {showDicomDrawer && analysis.dicom_metadata && (
-        <div className="mb-4 rounded-xl border border-sky-500/25 bg-slate-900/70 p-3 text-xs">
+        <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-900/70">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {Object.entries(analysis.dicom_metadata).map(([k, v]) => (
               <div key={k}>
                 <span className="text-slate-400">{k}: </span>
-                <span className="font-mono text-slate-200">
+                <span className="font-mono text-slate-700 dark:text-slate-200">
                   {v !== null && v !== "" ? String(v) : "—"}
                 </span>
               </div>
@@ -67,9 +66,8 @@ export function GradCamViewer({ analysis, opacity }: GradCamViewerProps) {
       )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        {/* Original X-Ray */}
-        <div className="overflow-hidden rounded-xl border border-slate-800 bg-black">
-          <div className="border-b border-slate-800 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-300">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-black dark:border-slate-800">
+          <div className="border-b border-slate-800 bg-slate-950 px-3 py-1.5 text-[11px] font-medium text-slate-300">
             Original Radiograph
           </div>
           <div className="flex aspect-square items-center justify-center p-2">
@@ -82,11 +80,10 @@ export function GradCamViewer({ analysis, opacity }: GradCamViewerProps) {
           </div>
         </div>
 
-        {/* Interactive Live Blended Grad-CAM Overlay */}
-        <div className="overflow-hidden rounded-xl border border-slate-800 bg-black">
-          <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-300">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-black dark:border-slate-800">
+          <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950 px-3 py-1.5 text-[11px] font-medium text-slate-300">
             <span>Heatmap Overlay</span>
-            <span className="font-mono text-[11px] text-emerald-300">
+            <span className="font-mono text-emerald-400">
               {Math.round(opacity * 100)}%
             </span>
           </div>
@@ -107,10 +104,9 @@ export function GradCamViewer({ analysis, opacity }: GradCamViewerProps) {
           </div>
         </div>
 
-        {/* Pure Grad-CAM Activation Intensity Map */}
-        <div className="overflow-hidden rounded-xl border border-slate-800 bg-black">
-          <div className="border-b border-slate-800 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-300">
-            Grad-CAM Activation Map
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-black dark:border-slate-800">
+          <div className="border-b border-slate-800 bg-slate-950 px-3 py-1.5 text-[11px] font-medium text-slate-300">
+            Activation Map
           </div>
           <div className="flex aspect-square items-center justify-center p-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
