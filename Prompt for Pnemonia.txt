@@ -1,0 +1,131 @@
+Build a complete, production-ready full-stack web application and deep learning pipeline for "AI-Powered X-Ray Visualization and Damage Detection for Pneumonia" using a Next.js (TypeScript + Tailwind CSS) frontend, a FastAPI + PyTorch backend with native DICOM (.dcm) support, Grad-CAM explainability, interactive 3D Plotly lung visualization, Docker containerization, and GitHub-to-Vercel deployment configuration.
+
+### 1. Monorepo Architecture & Directory Structure
+Use a clean monorepo layout designed for deploying `frontend/` directly on Vercel from GitHub and `backend/` via Docker:
+- `frontend/` (Next.js 14+ App Router, TypeScript, Tailwind CSS, `plotly.js-dist-min` / `react-plotly.js`, `lucide-react`)
+  - `src/app/page.tsx`: Main clinical diagnostic workspace
+  - `src/app/metrics/page.tsx`: Model architecture, test metrics, and training history curves view
+  - `src/components/UploadPanel.tsx`: Drag-and-drop uploader supporting `.png`, `.jpg`, `.jpeg`, and `.dcm` (DICOM) + quick-load sample X-ray buttons + Grad-CAM opacity slider
+  - `src/components/DiagnosticCards.tsx`: 4 KPI cards (Prediction badge, Confidence %, Severity Level, CPU Inference Time)
+  - `src/components/GradCamViewer.tsx`: Side-by-side Original X-Ray and Grad-CAM overlay (green = low impact, red = high impact) with interactive opacity blending and optional DICOM metadata drawer
+  - `src/components/SeverityBreakdown.tsx`: Progress bars for Healthy Tissue, Mild Damage, Moderate Damage, and Severe Damage
+  - `src/components/Lung3DViewer.tsx`: Client-side (`ssr: false`) interactive Plotly 3D dual-lung surface viewer with rotate, pan, zoom, and damage color scale
+  - `src/components/RecommendationsCard.tsx`: Context-aware clinical screening recommendations + one-click PDF Medical Report download button
+  - `vercel.json`: Clean Vercel config for Next.js deployment
+  - `Dockerfile`: Production multi-stage Next.js Docker build (for full-stack local Docker Compose)
+- `backend/` (FastAPI, Uvicorn, PyTorch, Torchvision, OpenCV, `pydicom`, NumPy, ReportLab/FPDF2)
+  - `train.py`: End-to-end DenseNet-121 training, validation, test evaluation, checkpointing, and training-history plot generation
+  - `app/main.py`: FastAPI server with CORS configured via `ALLOWED_ORIGINS` env var
+  - `app/model.py`: DenseNet-121 transfer learning architecture (`1024 -> 512 -> 2`) and CPU model loader (supporting optional `MODEL_URL` auto-download)
+  - `app/dataset.py`: Kaggle Chest X-Ray dataset loader + preprocessing & augmentation pipeline
+  - `app/dicom_utils.py`: Native DICOM (`.dcm`) parser using `pydicom`
+  - `app/gradcam.py`: Grad-CAM engine hooking the final conv block (`features.denseblock4` / `features.norm5`), green-to-red heatmap generation, and severity/damage percentage computation
+  - `app/lung_3d.py`: Parametric 3D dual-lung surface coordinate & intensity payload generator for Plotly
+  - `app/recommendations.py`: Rule-based screening recommendation engine
+  - `app/report.py`: PDF medical report generator
+  - `models/`: Directory for `densenet121_pneumonia.pth`, `metrics.json`, and `training_history.png`
+  - `Dockerfile`: Slim CPU-optimized Python 3.10 Docker image
+  - `requirements.txt`
+- `docker-compose.yml`: Runs both `backend` (port 8000) and `frontend` (port 3000) together locally with one command.
+- `README.md`: Complete local, Docker, and GitHub-to-Vercel + Docker backend deployment guide.
+
+### 2. Dataset & Preprocessing Pipeline (`backend/app/dataset.py`)
+- Support the Kaggle Chest X-Ray Pneumonia folder structure:
+  `data/chest_xray/{train,val,test}/{NORMAL,PNEUMONIA}/`
+- Training transforms:
+  - Resize to `224x224`
+  - Data augmentation: random horizontal flip, random rotation (±15°), and color jitter (brightness/contrast adjustments) to prevent overfitting
+  - Tensor conversion + ImageNet normalization (`mean=[0.485, 0.456, 0.406]`, `std=[0.229, 0.224, 0.225]`)
+- Validation, test, and inference transforms:
+  - Resize to `224x224`, convert to 3-channel RGB, tensor conversion, and ImageNet normalization.
+
+### 3. Native DICOM (`.dcm`) Parsing (`backend/app/dicom_utils.py`)
+- Accept standard image formats (`.png`, `.jpg`, `.jpeg`) AND medical DICOM files (`.dcm`).
+- For `.dcm` uploads using `pydicom`:
+  - Read pixel array safely (support compressed transfer syntaxes if `pylibjpeg`/`gdcm` is available, with graceful error messaging if an unsupported transfer syntax is uploaded).
+  - Apply `RescaleSlope` and `RescaleIntercept` if present.
+  - Handle `PhotometricInterpretation == "MONOCHROME1"` by inverting pixel values so air is dark and bone/tissue is bright.
+  - Apply VOI LUT / window center & width (or 1st–99th percentile min-max scaling fallback) to normalize into 8-bit grayscale, then convert to RGB PIL Image for DenseNet-121 inference and display.
+  - Extract safe, non-PII technical metadata (`Modality`, `BodyPartExamined`, `ViewPosition`, `Rows`, `Columns`, `PhotometricInterpretation`) to display in the UI.
+
+### 4. Deep Learning Model & Training (`backend/app/model.py`, `backend/train.py`)
+- Base model: `torchvision.models.densenet121` with pre-trained ImageNet weights (`DenseNet121_Weights.IMAGENET1K_V1`).
+- Custom classifier head: `Linear(1024, 512) -> ReLU() -> Dropout(0.3) -> Linear(512, 2)` (`0 = NORMAL`, `1 = PNEUMONIA`).
+- Training setup:
+  - Optimizer: `Adam` (`lr=1e-4`)
+  - Loss: `nn.CrossEntropyLoss()`
+  - Scheduler: `ReduceLROnPlateau` monitoring validation accuracy (`mode='max'`)
+  - Training loop: forward pass -> cross-entropy loss -> backpropagation -> weight update, tracking training & validation loss and accuracy per epoch.
+- Artifacts:
+  - Save best checkpoint to `backend/models/densenet121_pneumonia.pth`.
+  - Evaluate on the test set and save Accuracy, Precision, Recall, and F1-Score (target benchmarks: ~92% Accuracy, ~91% Precision, ~94% Recall, ~92% F1) to `backend/models/metrics.json`.
+  - Save dual Training vs. Validation Loss and Accuracy curves to `backend/models/training_history.png`.
+- Inference optimization:
+  - Load model once at FastAPI startup (`lifespan` event) in `eval()` mode on CPU (`torch.set_num_threads` tuned appropriately) to achieve ~2–3 second inference on CPU.
+  - If `densenet121_pneumonia.pth` is missing, fall back cleanly to ImageNet-initialized weights with `"demo_mode": true` in API responses so the deployed app never crashes before training.
+
+### 5. Explainable AI — Grad-CAM & 3D Lung Surface (`backend/app/gradcam.py`, `backend/app/lung_3d.py`)
+- **Grad-CAM**:
+  - Hook forward activations and backward gradients on the final convolutional layer of DenseNet-121.
+  - Compute weighted activation heatmap, apply ReLU, normalize to `[0, 1]`, resize to match input image, and color-map from **green (low impact)** through yellow/orange to **red (high impact)**.
+  - Return base64-encoded original image (converted PNG for DICOM too), raw Grad-CAM heatmap, and blended overlay.
+  - Compute tissue damage percentages across the lung ROI: `healthy_tissue`, `mild_damage`, `moderate_damage`, and `severe_damage`, plus overall severity (`Normal`, `Mild`, `Moderate`, `Severe`). For `NORMAL` predictions, calibrate intensity so the heatmap stays low-contrast/healthy and severity reports `Normal`.
+- **3D Lung Surface**:
+  - Generate parametric 3D coordinates (`x`, `y`, `z`) for left and right lung lobes with realistic spacing and cardiac notch asymmetry.
+  - Map the 2D Grad-CAM intensity values onto the 3D lung surface (`surfacecolor`) and return compact JSON arrays for the frontend's interactive Plotly 3D viewer.
+
+### 6. FastAPI Endpoints (`backend/app/main.py`)
+- `GET /health`: Returns server status, device (`cpu`), whether trained weights are loaded, and demo mode flag.
+- `POST /api/analyze`: Accepts multipart file upload (`.png`, `.jpg`, `.jpeg`, `.dcm`) + optional `opacity` float; returns JSON with:
+  - `prediction` (`NORMAL` | `PNEUMONIA`), `confidence` (0–100), `severity`, `inference_time_sec`
+  - `damage_breakdown` (`healthy_tissue`, `mild_damage`, `moderate_damage`, `severe_damage`)
+  - `images` (`original_base64`, `heatmap_base64`, `overlay_base64`)
+  - `lung_3d` (left/right lobe `x`, `y`, `z`, `intensity` arrays for Plotly)
+  - `recommendations` (structured list of screening actions)
+  - `dicom_metadata` (nullable object when `.dcm` is uploaded)
+  - `analysis_id` (UUID for report generation)
+- `POST /api/report`: Accepts analysis payload (or `analysis_id`) and streams back a professionally formatted downloadable **PDF Medical Report** (`application/pdf`) containing timestamp, case ID, prediction, confidence, severity breakdown, recommendations, embedded original X-ray & Grad-CAM overlay, and clinical disclaimer.
+- `GET /api/metrics`: Returns `metrics.json` and base64/URL for `training_history.png`.
+
+### 7. Frontend UI / UX Specification (`frontend/`)
+Design a sleek, high-contrast clinical dark-slate interface (`#0B1120` background, `#111827` elevated cards, subtle borders, emerald/amber/rose clinical status accents):
+- **Top Navigation Bar**:
+  - App title ("PulmoVision AI — Pneumonia Detection & 3D Grad-CAM"), navigation tabs (`Diagnostic Workspace`, `Model & Metrics`), live backend connection status pill (calling `/health`), and a clear medical disclaimer banner ("Decision-support & screening tool only — not a replacement for licensed medical professionals").
+- **Diagnostic Workspace (`/`)**:
+  - **Left Control Panel**:
+    - Drag-and-drop upload zone explicitly listing `PNG, JPG, JPEG, DICOM (.dcm)`.
+    - Quick-test sample buttons (`Load Normal Sample`, `Load Pneumonia Sample`) bundled in `frontend/public/samples/` (or served by backend).
+    - Grad-CAM overlay opacity slider (`0.0` to `1.0`, default `0.45`) with live client-side blending.
+    - DICOM Metadata card (auto-appears when a `.dcm` file is analyzed).
+  - **Right Results Dashboard**:
+    1. **KPI Row (4 Cards)**: Prediction (`NORMAL` green / `PNEUMONIA DETECTED` red), Confidence %, Severity Level, and CPU Inference Time (e.g., `2.18s`).
+    2. **2D Explainability Panel (2-Column Grid)**: Original X-Ray on left, Grad-CAM Heatmap Overlay on right with a Green -> Red impact legend.
+    3. **Severity & Tissue Damage Breakdown**: Clean horizontal progress bars for **Healthy Tissue**, **Mild Damage**, **Moderate Damage**, and **Severe Damage**.
+    4. **Interactive 3D Lung Model**: Full-width interactive Plotly 3D canvas (`react-plotly.js` loaded dynamically with `ssr: false`) allowing drag-to-rotate, scroll-to-zoom, and hover inspection of damage intensity across both lungs.
+    5. **Automated Screening Recommendations & Report Export**: Actionable screening recommendations list + prominent **"Download Medical Report (PDF)"** button triggering `/api/report`.
+- **Model & Metrics Page (`/metrics`)**:
+  - Displays Accuracy, Precision, Recall, and F1-Score cards, the Training & Validation Loss/Accuracy plot, architecture summary (`DenseNet-121`, `1024 -> 512 -> 2`, `Adam`, `ReduceLROnPlateau`, `CrossEntropyLoss`), and roadmap (multi-disease detection, ensembling, PACS/EHR integration).
+- **Demo Mode Banner**: If the backend reports `demo_mode: true`, display a subtle amber notice explaining that trained weights are not yet loaded and linking to the training instructions.
+
+### 8. Docker & GitHub-to-Vercel Deployment Setup
+1. **Backend Docker (`backend/Dockerfile`)**:
+   - Base image: `python:3.10-slim`.
+   - Install minimal OS libraries (`libgl1`, `libglib2.0-0`).
+   - Install CPU-only PyTorch (`--extra-index-url https://download.pytorch.org/whl/cpu`) + `requirements.txt` to keep the image lean and fast.
+   - Expose port `8000`, include a Docker `HEALTHCHECK` hitting `/health`, and run `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}`.
+2. **Full-Stack Local Docker (`docker-compose.yml`)**:
+   - Define `backend` (port `8000`, volume mount for `./backend/models`) and `frontend` (port `3000`, `NEXT_PUBLIC_API_URL=http://localhost:8000`) so `docker compose up --build` launches the entire stack cleanly.
+3. **Vercel Deployment from GitHub (`frontend/vercel.json` + `README.md`)**:
+   - Ensure `frontend/` builds cleanly with `npm run build` (strict TypeScript & ESLint passing, no SSR window errors from Plotly).
+   - Configure `frontend/src/lib/api.ts` to read `process.env.NEXT_PUBLIC_API_URL` (defaulting to `http://localhost:8000` locally).
+   - Document exact step-by-step deployment in `README.md`:
+     1. Push the monorepo to GitHub.
+     2. **Deploy Backend (Docker)** from the same GitHub repo on Render, Railway, Google Cloud Run, or Hugging Face Spaces Docker (pointing to `backend/Dockerfile`, setting `ALLOWED_ORIGINS=https://<your-app>.vercel.app`, and optionally `MODEL_URL` to fetch trained `.pth` weights).
+     3. **Deploy Frontend on Vercel**: Import the GitHub repo in Vercel -> set **Root Directory** to `frontend` -> add environment variable `NEXT_PUBLIC_API_URL=https://<your-backend-url>` -> Deploy. Every `git push` to `main` auto-deploys via Vercel.
+
+### 9. Verification Before Finishing
+- Run `npm run build` in `frontend/` to confirm zero TypeScript, ESLint, or Next.js SSR build errors (especially around Plotly).
+- Run a Python smoke test in `backend/` verifying: DenseNet-121 forward pass on CPU, Grad-CAM generation, DICOM `.dcm` synthetic dataset parsing via `pydicom`, 3D lung coordinate payload generation, and PDF report creation.
+- Validate `backend/Dockerfile` and `docker-compose.yml` syntax.
+
+Dataset URL : https://www.kaggle.com/datasets/paultimothymooney/chest-xray-pneumonia
